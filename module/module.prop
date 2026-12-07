@@ -3,4 +3,4 @@ name=Keybox Auto
 version=v2.0.0
 versionCode=200
 author=DSH
-description=自动/手动更新 TEE keybox 的一体化模块。通用 WebUI 兼容层，适配 KernelSU / KernelSU-Next / SukiSU / APatch 等管理器的执行接口。证书来源 evoker.qzz.io 实时索引，只取三绿、链完整、密钥配对且未过期的条目；下载后校验 SHA256 与文件结构，更新前自动备份，内置 Google 官方 CRL 吊销检测。默认轻量模式，无常驻进程。
+description=自动/手动更新 TEE keybox 的一体化模块。通用 WebUI 兼容层，适配 KernelSU / KernelSU-Next / SukiSU / APatch 等管理器的执行接口。证书来源 evoker.qzz.io 实时索引，只取三绿、链完整、密钥配对且未过期的条目；下载后校验 SHA256 与文件结构，更新前自动备份，内置 Google 官方 CRL 吊销检测。默认轻量模式，无常驻进程。交流群 1139481814
