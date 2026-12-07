@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Keybox Auto</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot" id="dot"></span>
+      <div>
+        <h1>Keybox Auto</h1>
+        <p id="sub">证书自动更新 · 来源 evoker.qzz.io</p>
+      </div>
+    </div>
+    <button class="icon-btn" id="btn-refresh" title="刷新">
+      <svg viewBox="0 0 24 24"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
+    </button>
+  </header>
+
+  <!-- 当前证书 -->
+  <section class="card" id="card-current">
+    <div class="card-head">
+      <h2>当前证书</h2>
+      <span class="badge" id="cur-badge">—</span>
+    </div>
+    <div class="kv">
+      <div class="kv-row"><span>来源</span><b id="cur-device">—</b></div>
+      <div class="kv-row"><span>到期</span><b id="cur-expire">—</b></div>
+      <div class="kv-row"><span>证书数</span><b id="cur-certs">—</b></div>
+      <div class="kv-row"><span>SHA256</span><b class="mono" id="cur-sha">—</b></div>
+      <div class="kv-row"><span>吊销状态</span><b id="cur-crl">未检查</b></div>
+      <div class="kv-row"><span>上次更新</span><b id="cur-lastupd">—</b></div>
+    </div>
+    <div class="actions">
+      <button class="btn ghost" id="btn-crl">查吊销</button>
+      <button class="btn ghost" id="btn-check">查更新</button>
+      <button class="btn primary" id="btn-update">立即更新</button>
+    </div>
+    <div class="hint" id="check-result"></div>
+  </section>
+
+  <!-- 可用来源 -->
+  <section class="card">
+    <div class="card-head">
+      <h2>可用来源</h2>
+      <span class="badge soft" id="src-count">—</span>
+    </div>
+    <p class="desc">索引：<code>evoker.qzz.io/keys.json</code>，仅显示三绿（green=3 / red=0）、链完整、密钥配对的条目。</p>
+    <div class="list" id="source-list">
+      <div class="empty">加载中…</div>
+    </div>
+  </section>
+
+  <!-- 备份 -->
+  <section class="card">
+    <div class="card-head">
+      <h2>备份</h2>
+      <span class="badge soft" id="bk-count">—</span>
+    </div>
+    <div class="list" id="backup-list">
+      <div class="empty">加载中…</div>
+    </div>
+  </section>
+
+  <!-- 设置 -->
+  <section class="card">
+    <div class="card-head"><h2>设置</h2></div>
+    <div class="setting">
+      <div>
+        <div class="s-title">自动更新</div>
+        <div class="s-sub">后台按间隔检查并自动替换</div>
+      </div>
+      <label class="switch"><input type="checkbox" id="sw-auto"><span></span></label>
+    </div>
+    <div class="setting">
+      <div>
+        <div class="s-title">检查间隔</div>
+        <div class="s-sub">到期前几天开始更频繁会更稳</div>
+      </div>
+      <select id="sel-interval" class="select">
+        <option value="6">6 小时</option>
+        <option value="12">12 小时</option>
+        <option value="24">24 小时</option>
+        <option value="48">48 小时</option>
+      </select>
+    </div>
+    <div class="setting col">
+      <div>
+        <div class="s-title">下载代理</div>
+        <div class="s-sub">例如 http://127.0.0.1:7890，留空则直连</div>
+      </div>
+      <input type="text" class="input" id="inp-proxy" placeholder="留空 = 直连">
+    </div>
+    <div class="setting col">
+      <div>
+        <div class="s-title">索引地址</div>
+        <div class="s-sub">留空使用 evoker.qzz.io，可换成能访问的镜像</div>
+      </div>
+      <input type="text" class="input" id="inp-index" placeholder="默认 evoker.qzz.io/keys.json">
+    </div>
+    <div class="setting">
+      <div>
+        <div class="s-title">轻量模式</div>
+        <div class="s-sub">开启后无常驻进程，仅在开机与手动时检查（更省电、更隐蔽）</div>
+      </div>
+      <label class="switch"><input type="checkbox" id="sw-lite"><span></span></label>
+    </div>
+    <div class="setting">
+      <div>
+        <div class="s-title">更新后重启 keystore2</div>
+        <div class="s-sub">让新证书立即生效，无需重启手机</div>
+      </div>
+      <label class="switch"><input type="checkbox" id="sw-restart"><span></span></label>
+    </div>
+  </section>
+
+  <!-- 日志 -->
+  <section class="card">
+    <div class="card-head">
+      <h2>日志</h2>
+      <div style="display:flex;gap:6px">
+        <button class="link-btn" id="btn-diag">环境诊断</button>
+        <button class="link-btn" id="btn-log-refresh">刷新</button>
+      </div>
+    </div>
+    <pre class="log" id="log-box">加载中…</pre>
+  </section>
+
+  <footer class="foot">
+    <p><b>来源说明</b></p>
+    <p>证书索引与文件来自 <code>evoker.qzz.io</code>（Evokerr 维护）。模块只下载索引中标记为三绿、链完整、密钥配对且未过期的条目，并在本地做 SHA256 与结构双重校验；校验不通过不会替换现有证书。</p>
+    <p class="warn">RKP 类证书有效期通常 1～2 周，到期后需重新更新。公开来源的证书存在被 Google 吊销的可能，吊销后请换用其他条目或等待索引更新。</p>
+  </footer>
+</div>
+
+<div id="toast" class="toast"></div>
+<script src="bridge.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
