@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.1.1
+- **修复更新后新证书不生效**：`kill` 用的是 SIGTERM，keystore2 常忽略；
+  改为 SIGKILL 并轮询等待新进程起来（已验证 init 会自动拉起）
+- 更新结果里返回 `ks_running`，能看出 keystore2 是否真的在跑
+- 重启失败会写日志提示「请手动重启手机」
+
+
 ## v2.1.0
 - **响应速度**：`status` 从 18 秒降到 0.23 秒，`check`/`list`/`crl` 全部 250 ms 内
   - 索引解析从「每条记录 9 次 sed」改为单次 awk
