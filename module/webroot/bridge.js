@@ -142,12 +142,18 @@
         return Promise.resolve(probeCache);
       }
       var m = MODES[idx++];
-      return runOnce('echo __kba_probe__', m, timeoutMs || 4000).then(function (out) {
+      return runOnce('echo __kba_probe__', m, timeoutMs || 2000).then(function (out) {
         var ok = String(out).indexOf('__kba_probe__') >= 0;
         results.push({ mode: m, ok: ok, sample: String(out).slice(0, 40) });
         if (ok) {
           chosen = { api: picked.api, apiName: picked.apiName, mode: m };
           probeCache = { ok: true, apiName: picked.apiName, mode: m, results: results };
+          try {
+            if (global.sessionStorage) {
+              global.sessionStorage.setItem('kba_exec_mode', m);
+              global.sessionStorage.setItem('kba_api_name', picked.apiName);
+            }
+          } catch (e) { /* 忽略 */ }
           return probeCache;
         }
         return next();
@@ -163,7 +169,7 @@
   function exec(cmd, timeoutMs) {
     return probe().then(function (p) {
       if (!p.ok) throw new Error('WebUI 执行接口不可用：' + (p.reason || '未知'));
-      return runOnce(cmd, chosen.mode, timeoutMs || 30000);
+      return runOnce(cmd, chosen.mode, timeoutMs || 12000);
     });
   }
 
