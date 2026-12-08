@@ -142,6 +142,16 @@
 
 <div id="toast" class="toast"></div>
 <script src="bridge.js"></script>
+<script>
+  setTimeout(function () {
+    if (!window.__kbaLoaded) {
+      var el = document.getElementById('source-list');
+      if (el) el.innerHTML = '<div class="empty" style="line-height:1.8">页面脚本没有加载成功。<br>多数情况是系统 WebView 版本过低，<br>到应用商店更新「Android System WebView」后再打开。</div>';
+      var sub = document.getElementById('sub');
+      if (sub) sub.textContent = '脚本未加载';
+    }
+  }, 5000);
+</script>
 <script src="app.js"></script>
 </body>
 </html>
