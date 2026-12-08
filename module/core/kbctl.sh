@@ -79,44 +79,41 @@ json_esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr -d '\r\n'; }
 fetch() {
   local url="$1" out="$2" c bb proxy
   proxy=$(conf_get proxy 2>/dev/null)
-  # curl 优先（支持 --proxy）
+
+  # 有 curl 就用 curl，失败直接返回（不再逐个尝试，避免卡住）
   for c in /system/bin/curl /system/xbin/curl /vendor/bin/curl curl; do
     if [ -x "$c" ] || command -v "$c" >/dev/null 2>&1; then
       if [ -n "$proxy" ]; then
-        "$c" -fsSL --max-time 20 --proxy "$proxy" -o "$out" "$url" 2>/dev/null && [ -s "$out" ] && return 0
+        "$c" -fsSL --max-time 6 --proxy "$proxy" -o "$out" "$url" 2>/dev/null && [ -s "$out" ] && return 0
       fi
-      "$c" -fsSL --max-time 20 -o "$out" "$url" 2>/dev/null && [ -s "$out" ] && return 0
+      "$c" -fsSL --max-time 6 -o "$out" "$url" 2>/dev/null && [ -s "$out" ] && return 0
+      return 1
     fi
   done
-  # wget 用环境变量走代理
+
+  # 没有 curl 才退回 busybox wget
   if [ -n "$proxy" ]; then
     export http_proxy="$proxy"
     export https_proxy="$proxy"
   fi
-  for c in /system/bin/wget /system/xbin/wget wget; do
-    if [ -x "$c" ] || command -v "$c" >/dev/null 2>&1; then
-      "$c" -q -T 20 -O "$out" "$url" 2>/dev/null && [ -s "$out" ] && { unset http_proxy https_proxy 2>/dev/null; return 0; }
-    fi
-  done
   for bb in /data/adb/ksu/bin/busybox /data/adb/magisk/busybox /system/bin/busybox; do
     [ -x "$bb" ] || continue
-    "$bb" wget -q -T 20 -O "$out" "$url" 2>/dev/null && [ -s "$out" ] && { unset http_proxy https_proxy 2>/dev/null; return 0; }
+    "$bb" wget -q -T 6 -O "$out" "$url" 2>/dev/null && [ -s "$out" ] && { unset http_proxy https_proxy 2>/dev/null; return 0; }
   done
   unset http_proxy https_proxy 2>/dev/null
   return 1
 }
 
-
-# 快速连通性探测：curl 存在时 4 秒判定，避免长时间卡住
+# 快速连通性探测：curl 存在时 3 秒判定，避免长时间卡住
 probe_url() {
   local u="$1" c proxy
   proxy=$(conf_get proxy 2>/dev/null)
   for c in /system/bin/curl /system/xbin/curl curl; do
     if [ -x "$c" ] || command -v "$c" >/dev/null 2>&1; then
       if [ -n "$proxy" ]; then
-        "$c" -sS -m 4 --proxy "$proxy" -o /dev/null "$u" 2>/dev/null && return 0
+        "$c" -sS -m 3 --proxy "$proxy" -o /dev/null "$u" 2>/dev/null && return 0
       fi
-      "$c" -sS -m 4 -o /dev/null "$u" 2>/dev/null && return 0
+      "$c" -sS -m 3 -o /dev/null "$u" 2>/dev/null && return 0
       return 1
     fi
   done
@@ -135,11 +132,20 @@ sha256_of() {
 # 索引是 JSON 数组，每项含 sha256_xml/file/filename/xml_bytes/updated_at/expires_at/green/red
 # root 子对象是唯一嵌套，先用 sed 剥掉，再按 },{ 切行
 idx_download() {
+  # 5 分钟内重复打开面板直接复用，避免反复下载
+  local idx="$CFG/keys.json"
+  if [ -s "$idx" ]; then
+    local age=$(( $(date +%s) - $(stat -c %Y "$idx" 2>/dev/null || echo 0) ))
+    if [ "$age" -lt 300 ]; then
+      cp -f "$idx" "$TMP/keys.json" 2>/dev/null
+      return 0
+    fi
+  fi
   probe_url "$(idx_url)" || {
-    [ -s "$CFG/keys.json" ] && return 0
+    [ -s "$idx" ] && return 0
     return 1
   }
-  fetch "$(idx_url)" "$TMP/keys.json" && return 0
+  fetch "$(idx_url)" "$TMP/keys.json" && { cp -f "$TMP/keys.json" "$CFG/keys.json" 2>/dev/null; return 0; }
   # 失败时退回缓存（不超过 7 天）
   if [ -s "$CFG/keys.json" ]; then
     local age=$(( ($(date +%s) - $(stat -c %Y "$CFG/keys.json" 2>/dev/null || echo 0)) / 3600 ))
@@ -152,20 +158,39 @@ idx_rows() {
   local f="$1"
   tr -d '\r\n' < "$f" 2>/dev/null \
     | sed 's/{[[:space:]]*"sha256_xml"/\n{"sha256_xml"/g' \
-    | while IFS= read -r obj; do
-        case "$obj" in *'"sha256_xml"'*) ;; *) continue ;; esac
-        g=$(printf '%s' "$obj" | sed -n 's/.*"green"[[:space:]]*:[[:space:]]*\([0-9]*\).*/\1/p')
-        r=$(printf '%s' "$obj" | sed -n 's/.*"red"[[:space:]]*:[[:space:]]*\([0-9]*\).*/\1/p')
-        co=$(printf '%s' "$obj" | sed -n 's/.*"chain_ok"[[:space:]]*:[[:space:]]*\(true\|false\).*/\1/p')
-        km=$(printf '%s' "$obj" | sed -n 's/.*"key_match"[[:space:]]*:[[:space:]]*\(true\|false\).*/\1/p')
-        sha=$(printf '%s' "$obj" | sed -n 's/.*"sha256_xml"[[:space:]]*:[[:space:]]*"\([a-f0-9]*\)".*/\1/p')
-        file=$(printf '%s' "$obj" | sed -n 's/.*"file"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
-        fname=$(printf '%s' "$obj" | sed -n 's/.*"filename"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
-        upd=$(printf '%s' "$obj" | sed -n 's/.*"updated_at"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
-        exp=$(printf '%s' "$obj" | sed -n 's/.*"expires_at"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
-        [ -n "$sha" ] || continue
-        echo "$sha|$file|$fname|$upd|$exp|${g:-0}|${r:-0}|$co|$km"
-      done
+    | awk '
+function gv(s, key,   p, r, q) {
+  p = index(s, "\"" key "\"")
+  if (p == 0) return ""
+  r = substr(s, p + length(key) + 2)
+  p = index(r, ":")
+  if (p == 0) return ""
+  r = substr(r, p + 1)
+  sub(/^[ \t]+/, "", r)
+  if (substr(r, 1, 1) == "\"") {
+    r = substr(r, 2)
+    q = index(r, "\"")
+    if (q == 0) return ""
+    return substr(r, 1, q - 1)
+  }
+  if (substr(r, 1, 4) == "true") return "true"
+  if (substr(r, 1, 5) == "false") return "false"
+  if (match(r, /^[0-9]+/)) return substr(r, 1, RLENGTH)
+  return ""
+}
+{
+  sha = gv($0, "sha256_xml")
+  if (sha == "") next
+  file = gv($0, "file")
+  fname = gv($0, "filename")
+  upd = gv($0, "updated_at")
+  expire = gv($0, "expires_at")
+  g = gv($0, "green")
+  r = gv($0, "red")
+  co = gv($0, "chain_ok")
+  km = gv($0, "key_match")
+  print sha "|" file "|" fname "|" upd "|" expire "|" (g == "" ? "0" : g) "|" (r == "" ? "0" : r) "|" co "|" km
+}'
 }
 
 # 当前 keybox 指纹
@@ -175,11 +200,18 @@ kb_device() {
   [ -f "$KB" ] && sed -n 's/.*DeviceID="\([^"]*\)".*/\1/p' "$KB" 2>/dev/null | head -1
 }
 kb_expire() {
-  # 用索引里与当前 sha 匹配的条目取到期时间；没有就返回空
-  local sha; sha=$(kb_sha)
+  # 只解析与当前 sha 匹配的那一条，避免遍历整份索引
+  local sha idx line
+  sha=$(kb_sha)
   [ -z "$sha" ] && return
-  [ -s "$TMP/keys.json" ] || cp "$CFG/keys.json" "$TMP/keys.json" 2>/dev/null
-  idx_rows "$TMP/keys.json" 2>/dev/null | grep "^$sha|" | head -1 | cut -d'|' -f5
+  idx="$CFG/keys.json"
+  [ -s "$idx" ] || idx="$TMP/keys.json"
+  [ -s "$idx" ] || return
+  line=$(tr -d '\r\n' < "$idx" 2>/dev/null \
+    | sed 's/{[[:space:]]*"sha256_xml"/\n{"sha256_xml"/g' \
+    | grep -F "\"$sha\"" | head -1)
+  [ -z "$line" ] && return
+  printf '%s' "$line" | sed -n 's/.*"expires_at"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p'
 }
 
 # 结构校验：必须是 keybox XML，且含 >=3 张证书
@@ -217,9 +249,9 @@ kb_serials() {
   idx="$CFG/keys.json"
   [ -s "$idx" ] || idx="$TMP/keys.json"
   [ -s "$idx" ] || return
-  tr -d '\r\n' < "$idx" \
+  tr -d '\r\n' < "$idx" 2>/dev/null \
     | sed 's/{[[:space:]]*"sha256_xml"/\n{"sha256_xml"/g' \
-    | grep -F "\"$sha\"" \
+    | grep -F "\"$sha\"" | head -1 \
     | sed -n 's/.*"serials"[[:space:]]*:[[:space:]]*\[\([^]]*\)\].*/\1/p' \
     | tr -d ' "\r\n' | tr ',' '\n'
 }
@@ -328,6 +360,10 @@ cmd_check() {
 
 cmd_update() {
   local want="$1"
+  if ! probe_url "$(idx_url)"; then
+    printf '{"ok":false,"error":"索引不可达（请在设置里填代理或换索引地址）"}\n'
+    return 1
+  fi
   idx_download || { printf '{"ok":false,"error":"无法获取索引"}\n'; return 1; }
   cp -f "$TMP/keys.json" "$CFG/keys.json" 2>/dev/null
 
