@@ -247,16 +247,37 @@ async function refreshStatus() {
   catch (e) { $('cur-badge').textContent = '读取失败'; toast(e.message, 'err'); }
 }
 
+let lastSources = null;
 async function refreshSources() {
-  try { renderSources((await call('list 20')).items || []); }
-  catch (e) {
-    $('source-list').innerHTML = `<div class="empty" style="word-break:break-all;line-height:1.7">${esc(e.message)}</div>`;
+  const box = $('source-list');
+  try {
+    const r = await call('list 20');
+    lastSources = r.items || [];
+    renderSources(lastSources);
+  } catch (e) {
+    if (lastSources && lastSources.length) {
+      renderSources(lastSources);
+      const tip = document.createElement('div');
+      tip.className = 'empty';
+      tip.style.paddingTop = '4px';
+      tip.textContent = '离线 · 显示上次列表（' + e.message + '）';
+      box.appendChild(tip);
+    } else {
+      box.innerHTML = `<div class="empty" style="word-break:break-all;line-height:1.7">${esc(e.message)}<br><span style="color:#5f6a7d">点右上角刷新重试；网络不通时可在设置里填代理</span></div>`;
+    }
   }
 }
 
+let lastBackups = null;
 async function refreshBackups() {
-  try { renderBackups((await call('backups')).items || []); }
-  catch (e) { $('backup-list').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+  try {
+    const r = await call('backups');
+    lastBackups = r.items || [];
+    renderBackups(lastBackups);
+  } catch (e) {
+    if (lastBackups && lastBackups.length) renderBackups(lastBackups);
+    else $('backup-list').innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+  }
 }
 
 async function refreshLog() {
@@ -393,6 +414,8 @@ function bind() {
 }
 
 /* ---------------- 启动 ---------------- */
+window.__kbaLoaded = true;
+
 (async function init() {
   bind();
   setSub('正在连接…');
