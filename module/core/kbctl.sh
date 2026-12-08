@@ -228,9 +228,26 @@ valid_keybox() {
 
 restart_ks() {
   [ "$(conf_get restart_keystore)" = "1" ] || return 0
-  local pid; pid=$(pidof keystore2 2>/dev/null)
-  [ -n "$pid" ] && { kill $pid 2>/dev/null; log "已重启 keystore2 ($pid) 使新证书生效"; }
-  return 0
+  local pid newpid i
+  pid=$(pidof keystore2 2>/dev/null)
+  [ -z "$pid" ] && { log "[ks] keystore2 未运行，跳过重启"; return 0; }
+
+  # SIGTERM 常被忽略，直接 SIGKILL；init 会自动拉起
+  kill -9 $pid 2>/dev/null
+  log "[ks] 已发送 SIGKILL 给 keystore2 ($pid)"
+
+  i=0
+  while [ "$i" -lt 24 ]; do
+    sleep 0.5
+    newpid=$(pidof keystore2 2>/dev/null)
+    if [ -n "$newpid" ] && [ "$newpid" != "$pid" ]; then
+      log "[ks] keystore2 已重启：$pid → $newpid，新证书生效"
+      return 0
+    fi
+    i=$((i + 1))
+  done
+  log "[ks] keystore2 12 秒内未重启，请手动重启手机"
+  return 1
 }
 
 prune_backup() {
@@ -408,10 +425,12 @@ cmd_update() {
   chown root:root "$KB" 2>/dev/null
   prune_backup
   log "[update] 成功 $fname (到期 $exp) 证书 $(kb_certs) 张"
-  restart_ks
-  printf '{"ok":true,"sha256":"%s","name":"%s","expires":"%s","certs":%s,"restarted":%s}\n' \
+  local ks_ok=1
+  restart_ks || ks_ok=0
+  printf '{"ok":true,"sha256":"%s","name":"%s","expires":"%s","certs":%s,"restarted":%s,"ks_running":%s}\n' \
     "$sha" "$(json_esc "$fname")" "$exp" "$(kb_certs)" \
-    "$([ "$(conf_get restart_keystore)" = "1" ] && echo true || echo false)"
+    "$([ "$ks_ok" = "1" ] && [ "$(conf_get restart_keystore)" = "1" ] && echo true || echo false)" \
+    "$([ -n "$(pidof keystore2 2>/dev/null)" ] && echo true || echo false)"
 }
 
 cmd_backups() {
