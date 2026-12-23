@@ -59,7 +59,8 @@ function parseJson(text) {
 }
 
 async function call(sub) {
-  return parseJson(await exec(`${CTL} ${sub}`));
+  // 更新/重启 keystore2 可能超过默认 12 秒，给足超时避免界面误报失败
+  return parseJson(await exec(`${CTL} ${sub}`, 30000));
 }
 
 /* ---------------- 工具 ---------------- */
@@ -83,7 +84,9 @@ function daysLeft(iso) {
   if (!iso) return null;
   const t = Date.parse(iso);
   if (isNaN(t)) return null;
-  return Math.floor((t - Date.now()) / 86400000);
+  const ms = t - Date.now();
+  // 未到期向上取整（剩 2 小时显示「剩 1 天」），已过期向下取整
+  return ms >= 0 ? Math.ceil(ms / 86400000) : Math.floor(ms / 86400000);
 }
 
 function shortDate(iso) {
@@ -118,37 +121,76 @@ function busy(btn, on, text) {
 /* ---------------- 渲染 ---------------- */
 function renderStatus(s) {
   const dot = $('dot');
-  dot.className = 'dot ' + (s.exists ? 'ok' : 'err');
+  const exists = !!s.exists;
+  dot.className = 'dot ' + (exists ? 'ok' : 'err');
 
   const badge = $('cur-badge');
-  if (!s.exists) {
+  const d = daysLeft(s.expires);
+  if (!exists) {
     badge.className = 'badge bad';
     badge.textContent = '无证书';
+  } else if (s.valid === false) {
+    badge.className = 'badge bad';
+    if (d !== null && d < 0) badge.textContent = '已过期';
+    else if (s.crl_revoked === true || s.status === 'revoked' || s.status === 'banned') badge.textContent = '已吊销/停用';
+    else if (s.red !== null && s.red !== undefined && s.red > 0) badge.textContent = '评级异常';
+    else badge.textContent = '未通过校验';
+  } else if (d === null) {
+    badge.className = 'badge soft';
+    badge.textContent = '未知';
+  } else if (d <= 3) {
+    badge.className = 'badge warn';
+    badge.textContent = d < 0 ? '已过期' : `剩 ${d} 天`;
   } else {
-    const d = daysLeft(s.expires);
-    if (d === null) { badge.className = 'badge soft'; badge.textContent = '未知'; }
-    else if (d < 0) { badge.className = 'badge bad'; badge.textContent = '已过期'; }
-    else if (d <= 3) { badge.className = 'badge warn'; badge.textContent = `剩 ${d} 天`; }
-    else { badge.className = 'badge ok'; badge.textContent = `剩 ${d} 天`; }
+    badge.className = 'badge ok';
+    badge.textContent = `剩 ${d} 天`;
   }
 
   $('cur-device').textContent = s.device || '—';
-  $('cur-expire').textContent = s.exists ? expiryText(s.expires) : '—';
-  $('cur-certs').textContent = s.exists ? `${s.certs} 张` : '—';
+  if (s.manufacturer) {
+    const suffix = s.manufacturer_match === true ? '（匹配本机）'
+      : (s.manufacturer_match === false ? '（不匹配本机）' : '');
+    $('cur-manu').textContent = s.manufacturer + suffix;
+  } else {
+    $('cur-manu').textContent = '—';
+  }
+  $('cur-expire').textContent = exists ? expiryText(s.expires) : '—';
+  $('cur-certs').textContent = exists ? `${s.certs} 张` : '—';
   $('cur-sha').textContent = s.sha256 ? s.sha256.slice(0, 16) + '…' : '—';
   $('cur-lastupd').textContent = s.last_update || '—';
+
+  const note = $('cur-note');
+  let warn = '';
+  if (exists) {
+    if (s.valid === false) {
+      warn = '当前证书未通过索引校验（过期、被吊销或评级异常），建议立即更新。';
+    } else if (d !== null && d >= 0 && d <= 3) {
+      warn = '当前证书即将到期，建议立即更新。';
+    } else if (s.manufacturer_match === false && s.manufacturer) {
+      warn = `当前证书厂商（${s.manufacturer}）与本机（${s.device_manufacturer || '未知'}）不一致，检测器可能标记；可在设置里改为「仅匹配本机厂商」。`;
+    }
+  }
+  if (note) {
+    note.textContent = warn;
+    note.className = 'hint' + (warn ? ' warn' : '');
+    note.style.display = warn ? '' : 'none';
+  }
 
   $('sw-auto').checked = String(s.auto) === '1';
   $('sw-lite').checked = String(s.lite) === '1';
   $('inp-proxy').value = s.proxy || '';
   $('inp-index').value = s.index_url || '';
   $('sw-restart').checked = String(s.restart_keystore) === '1';
-  $('sel-interval').value = String(s.interval_h || 12);
+  $('sel-interval').value = String(s.interval_h || 24);
+  if ($('sel-target')) $('sel-target').value = s.target_setting || 'auto';
+  if ($('sel-manu')) $('sel-manu').value = s.manufacturer_filter || 'prefer';
+  if ($('sel-renew')) $('sel-renew').value = String(s.renew_days || 3);
 }
 
-function renderSources(items) {
+function renderSources(items, total) {
   const box = $('source-list');
-  $('src-count').textContent = items.length ? `${items.length} 条` : '—';
+  const n = (typeof total === 'number') ? total : items.length;
+  $('src-count').textContent = n ? `${n} 条` : '—';
   if (!items.length) {
     box.innerHTML = '<div class="empty">索引里没有可用条目</div>';
     return;
@@ -156,7 +198,11 @@ function renderSources(items) {
   box.innerHTML = items.map((it) => {
     const d = daysLeft(it.expires);
     const expTxt = d === null ? '—' : (d < 0 ? '已过期' : `剩 ${d} 天`);
-    const expCls = d === null ? 'gray' : (d < 0 ? 'gray' : '');
+    const expCls = d === null || d < 0 ? 'gray' : (d <= 3 ? 'warn' : '');
+    const manuTxt = it.manufacturer ? esc(it.manufacturer) : '厂商未知';
+    const matchTxt = it.match === true
+      ? '<i class="tag">匹配本机</i>'
+      : (it.match === false ? '<i class="tag warn">不匹配</i>' : '');
     return `
       <div class="item ${it.current ? 'current' : ''}">
         <div class="meta">
@@ -164,7 +210,9 @@ function renderSources(items) {
           <div class="sub">
             <i>${esc(it.updated ? it.updated.slice(0, 10) : '—')}</i>
             <i class="tag ${expCls}">${esc(expTxt)}</i>
+            <i class="tag">${manuTxt}</i>
             <i class="tag">${it.green}绿</i>
+            ${matchTxt}
             ${it.current ? '<i class="tag">当前</i>' : ''}
           </div>
         </div>
@@ -179,8 +227,11 @@ function renderSources(items) {
       try {
         const r = await call(`use ${sha}`);
         if (!r.ok) throw new Error(r.error || '失败');
-        toast(`已更新：${r.name}`, 'ok');
+        if (r.unchanged) toast('当前已是该证书', 'ok');
+        else if (r.manufacturer_match === false) toast(`已更新：${r.name}（厂商与本机不一致）`, 'err');
+        else toast(`已更新：${r.name}`, 'ok');
         await refreshAll();
+        await refreshSources();
       } catch (e) {
         toast(e.message, 'err');
         busy(b, false);
@@ -200,7 +251,7 @@ function renderBackups(items) {
     <div class="item">
       <div class="meta">
         <div class="name">${esc(it.name)}</div>
-        <div class="sub"><i>${(it.size / 1024).toFixed(1)} KB</i><i class="mono">${esc(String(it.sha256).slice(0, 10))}</i></div>
+        <div class="sub"><i>${(it.size / 1024).toFixed(1)} KB</i><i class="mono">${esc(String(it.sha256).slice(0, 10))}</i><i>${it.target === 'omk' ? 'OMK/CMK' : 'Tricky Store'}</i></div>
       </div>
       <button class="btn sm ghost" data-bk="${esc(it.name)}">恢复</button>
     </div>`).join('');
@@ -253,7 +304,7 @@ async function refreshSources() {
   try {
     const r = await call('list 20');
     lastSources = r.items || [];
-    renderSources(lastSources);
+    renderSources(lastSources, r.count);
   } catch (e) {
     if (lastSources && lastSources.length) {
       renderSources(lastSources);
@@ -313,10 +364,14 @@ function bind() {
       const r = await call('check');
       if (r.has_update) {
         out.className = 'hint warn';
-        out.textContent = `发现新证书：${r.latest_name}（到期 ${shortDate(r.latest_expires)}）`;
+        const man = r.latest_manufacturer ? ` · ${r.latest_manufacturer}` : '';
+        out.textContent = `发现新证书：${r.latest_name}${man}（到期 ${shortDate(r.latest_expires)}）`;
+      } else if (r.error) {
+        out.className = 'hint warn';
+        out.textContent = r.error;
       } else {
         out.className = 'hint ok';
-        out.textContent = '已是最新，或索引中没有更新的合格条目';
+        out.textContent = '当前证书已是最新有效条目';
       }
       await refreshSources();
     } catch (e) {
@@ -334,10 +389,23 @@ function bind() {
     try {
       const r = await call('update');
       if (!r.ok) throw new Error(r.error || '更新失败');
-      toast(`已更新：${r.name}`, 'ok');
-      $('check-result').className = 'hint ok';
-      $('check-result').textContent = `已更新到 ${r.name}，${r.certs} 张证书，${r.restarted ? 'keystore2 已重启' : '重启后生效'}`;
+      if (r.unchanged) {
+        toast('当前已是最新，无需更新', 'ok');
+        $('check-result').className = 'hint ok';
+        $('check-result').textContent = '当前已是最新有效证书，无需重复写入';
+      } else {
+        const where = r.written ? ` · 写入 ${r.written}` : '';
+        const man = r.manufacturer ? `（${r.manufacturer}）` : '';
+        const mism = r.manufacturer_match === false;
+        const reload = r.restarted ? '，keystore2 已重启'
+          : (r.written && r.written.indexOf('tricky') < 0 ? '，由 OMK/CMK 自动热加载' : '');
+        toast(`已更新：${r.name}${where}`, mism ? 'err' : 'ok');
+        $('check-result').className = 'hint ' + (mism ? 'warn' : 'ok');
+        $('check-result').textContent = `已更新到 ${r.name}${man}，${r.certs} 张证书${where}${reload}`
+          + (mism ? '。注意：证书厂商与本机不一致，检测器可能标记' : '');
+      }
       await refreshAll();
+      await refreshSources();
     } catch (e) {
       toast(e.message, 'err');
     } finally {
@@ -373,6 +441,28 @@ function bind() {
 
   $('sel-interval').addEventListener('change', async (e) => {
     try { await call(`set interval_h ${e.target.value}`); toast(`检查间隔已设为 ${e.target.value} 小时`, 'ok'); }
+    catch (err) { toast(err.message, 'err'); }
+  });
+
+  $('sel-target').addEventListener('change', async (e) => {
+    try {
+      await call(`set target ${e.target.value}`);
+      toast('更新目标已保存', 'ok');
+      await refreshStatus();
+    } catch (err) { toast(err.message, 'err'); }
+  });
+
+  $('sel-manu').addEventListener('change', async (e) => {
+    try {
+      await call(`set manufacturer_filter ${e.target.value}`);
+      toast('厂商匹配已保存', 'ok');
+      await refreshStatus();
+      await refreshSources();
+    } catch (err) { toast(err.message, 'err'); }
+  });
+
+  $('sel-renew').addEventListener('change', async (e) => {
+    try { await call(`set renew_days ${e.target.value}`); toast(`提前续期已设为 ${e.target.value} 天`, 'ok'); }
     catch (err) { toast(err.message, 'err'); }
   });
 

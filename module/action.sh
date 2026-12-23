@@ -23,4 +23,4 @@ echo
 echo "[3/3] 当前状态 ..."
 sh "$CTL" status 2>/dev/null
 echo
-echo "完成。如未生效请重启 keystore2 或手机。"
+echo "完成。Tricky Store 如未生效请重启 keystore2 或手机；OMK/CMK 会自动热加载。"

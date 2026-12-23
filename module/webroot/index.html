@@ -31,12 +31,14 @@
     </div>
     <div class="kv">
       <div class="kv-row"><span>来源</span><b id="cur-device">—</b></div>
+      <div class="kv-row"><span>厂商</span><b id="cur-manu">—</b></div>
       <div class="kv-row"><span>到期</span><b id="cur-expire">—</b></div>
       <div class="kv-row"><span>证书数</span><b id="cur-certs">—</b></div>
       <div class="kv-row"><span>SHA256</span><b class="mono" id="cur-sha">—</b></div>
-      <div class="kv-row"><span>吊销状态</span><b id="cur-crl">未检查</b></div>
+      <div class="kv-row"><span>CRL 吊销检测</span><b id="cur-crl">未检查</b></div>
       <div class="kv-row"><span>上次更新</span><b id="cur-lastupd">—</b></div>
     </div>
+    <div class="hint warn" id="cur-note" style="display:none"></div>
     <div class="actions">
       <button class="btn ghost" id="btn-crl">查吊销</button>
       <button class="btn ghost" id="btn-check">查更新</button>
@@ -51,7 +53,7 @@
       <h2>可用来源</h2>
       <span class="badge soft" id="src-count">—</span>
     </div>
-    <p class="desc">索引：<code>evoker.qzz.io/keys.json</code>，仅显示三绿（green=3 / red=0）、链完整、密钥配对的条目。</p>
+    <p class="desc">索引：<code>evoker.qzz.io/keys.json</code>，仅显示三绿（green=3 / red=0）、链完整、密钥配对、未吊销且未过期的条目；优先显示与本机厂商一致的证书。</p>
     <div class="list" id="source-list">
       <div class="empty">加载中…</div>
     </div>
@@ -107,16 +109,51 @@
     <div class="setting">
       <div>
         <div class="s-title">轻量模式</div>
-        <div class="s-sub">开启后无常驻进程，仅在开机与手动时检查（更省电、更隐蔽）</div>
+        <div class="s-sub">开启后无常驻进程，仅开机与手动时检查；长期不重启手机会错过定时续期</div>
       </div>
       <label class="switch"><input type="checkbox" id="sw-lite"><span></span></label>
     </div>
     <div class="setting">
       <div>
         <div class="s-title">更新后重启 keystore2</div>
-        <div class="s-sub">让新证书立即生效，无需重启手机</div>
+        <div class="s-sub">仅 Tricky Store 需要；OMK/CMK 由它自己的 watcher 自动热加载</div>
       </div>
       <label class="switch"><input type="checkbox" id="sw-restart"><span></span></label>
+    </div>
+    <div class="setting col">
+      <div>
+        <div class="s-title">更新目标</div>
+        <div class="s-sub">自动识别已安装的 Tricky Store / OMK / CMK</div>
+      </div>
+      <select id="sel-target" class="select">
+        <option value="auto">自动识别</option>
+        <option value="tricky">仅 Tricky Store</option>
+        <option value="omk">仅 OMK / CMK</option>
+        <option value="both">两者都写入</option>
+      </select>
+    </div>
+    <div class="setting col">
+      <div>
+        <div class="s-title">证书厂商匹配</div>
+        <div class="s-sub">优先选择与本机厂商一致的 keybox，减少「厂商信息不一致」检测</div>
+      </div>
+      <select id="sel-manu" class="select">
+        <option value="prefer">优先匹配（默认）</option>
+        <option value="strict">仅匹配本机厂商</option>
+        <option value="off">不限制</option>
+      </select>
+    </div>
+    <div class="setting col">
+      <div>
+        <div class="s-title">到期前提前续期</div>
+        <div class="s-sub">自动更新只在当前证书剩余天数 ≤ 该值时触发，避免频繁更换 keybox</div>
+      </div>
+      <select id="sel-renew" class="select">
+        <option value="1">1 天</option>
+        <option value="3">3 天</option>
+        <option value="5">5 天</option>
+        <option value="7">7 天</option>
+      </select>
     </div>
   </section>
 
@@ -134,7 +171,8 @@
 
   <footer class="foot">
     <p><b>来源说明</b></p>
-    <p>证书索引与文件来自 <code>evoker.qzz.io</code>（Evokerr 维护）。模块只下载索引中标记为三绿、链完整、密钥配对且未过期的条目，并在本地做 SHA256 与结构双重校验；校验不通过不会替换现有证书。</p>
+    <p>证书索引与文件来自 <code>evoker.qzz.io</code>（Evokerr 维护）。模块只下载索引中标记为三绿、链完整、密钥配对、未吊销且未过期的条目，并在本地做 SHA256 与结构双重校验；校验不通过不会替换现有证书。</p>
+    <p>支持写入 <code>/data/adb/tricky_store/keybox.xml</code>（Tricky Store / TEESimulator）以及 <code>/data/misc/keystore/omk/keybox.xml</code>（OMK / CMK）。OMK/CMK 写入采用原子替换并保留文件属主与 SELinux 上下文。</p>
     <p><b>交流群</b> QQ 1139481814 · 反馈请附「环境诊断」导出内容</p>
     <p class="warn">RKP 类证书有效期通常 1～2 周，到期后需重新更新。公开来源的证书存在被 Google 吊销的可能，吊销后请换用其他条目或等待索引更新。</p>
   </footer>

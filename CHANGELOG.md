@@ -1,5 +1,27 @@
 # Changelog
 
+## v2.2.0
+- **新增 OMK / CMK 支持**：自动识别 Oh My Keymint / Custom My Keymint，写入
+  `/data/misc/keystore/omk/keybox.xml`；原子替换，保留属主 `1017:1017`、0600 权限与
+  SELinux 上下文，OMK watcher 自动热加载（不重启 keystore2）
+- **修复「快到期了还显示正常/已是最新」**：
+  - 索引筛选补上 `status` 与 `crl_revoked`：不再选入 revoked / banned 条目
+  - 当前证书元数据持久化到 `current.meta`，索引删条目后仍能显示到期与厂商
+  - 状态徽标区分已过期 / 已吊销 / 评级异常，并给出提示
+- **修复厂商不一致**：按 `ro.product.manufacturer` 优先匹配索引里的 manufacturer
+  （prefer / strict / off 三档），减少「密钥证明厂商信息不一致」检测
+- **修复「可用来源」与描述不符**：list 只返回真正通过校验的条目，显示厂商与是否匹配本机
+- **修复自动更新策略**：仅在当前证书缺失 / 失效 / 临期（`renew_days`，默认 3 天）/ 厂商不符时替换；
+  更新失败不再误报成功，未成功不写间隔戳
+- **修复**：条目与当前一致时返回 `unchanged`，不重复写文件、不刷备份
+- **修复**：`use` 指定条目同样执行完整校验；strict 模式拒绝跨厂商，prefer 模式允许但标记
+- **修复**：`update` / `list` / `auto` 的 JSON 字段与日志；备份按目标区分并可各自恢复
+- **修复**：无证书时 `certs` 计数输出异常（`0\n0`）导致 JSON 失效
+- **修复**：索引探测失败时无限制使用过期缓存，改为最多 7 天；失败提示更明确
+- **UX**：CRL 不可达提示明确「不代表证书被吊销」；WebUI 新增更新目标、厂商匹配、提前续期设置
+- 新增配置项：`target`（auto/tricky/omk/both）、`manufacturer_filter`、`renew_days`
+
+
 ## v2.1.1
 - **修复更新后新证书不生效**：`kill` 用的是 SIGTERM，keystore2 常忽略；
   改为 SIGKILL 并轮询等待新进程起来（已验证 init 会自动拉起）
